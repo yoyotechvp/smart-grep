@@ -1,0 +1,28 @@
+{
+  "name": "smart-grep",
+  "version": "1.0.0",
+  "description": "一个增强版的 grep 工具，支持递归搜索、上下文显示等功能",
+  "main": "smart-grep.js",
+  "bin": {
+    "smart-grep": "./smart-grep.js"
+  },
+  "scripts": {
+    "test": "node test/smart-grep.test.js",
+    "test:junit": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yoyotechvp/smart-grep.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/yoyotechvp/smart-grep/issues"
+  },
+  "homepage": "https://github.com/yoyotechvp/smart-grep#readme",
+  "dependencies": {
+    "commander": "^14.0.3"
+  }
+}
