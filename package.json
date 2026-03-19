@@ -1,0 +1,24 @@
+{
+  "name": "doubao",
+  "version": "1.0.0",
+  "description": "你是一个资深 Node.js 工程师，请实现一个高质量的命令行工具 **smart-grep**，用于在文件系统中进行文本搜索。",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yoyotechvp/smart-grep.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/yoyotechvp/smart-grep/issues"
+  },
+  "homepage": "https://github.com/yoyotechvp/smart-grep#readme",
+  "dependencies": {
+    "commander": "^14.0.3"
+  }
+}
