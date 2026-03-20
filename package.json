@@ -1,0 +1,27 @@
+{
+  "name": "smart-grep",
+  "version": "1.0.0",
+  "description": "一个增强的命令行文本搜索工具",
+  "main": "index.js",
+  "bin": {
+    "smart-grep": "./index.js"
+  },
+  "scripts": {
+    "test": "node test/test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yoyotechvp/smart-grep.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/yoyotechvp/smart-grep/issues"
+  },
+  "homepage": "https://github.com/yoyotechvp/smart-grep#readme",
+  "dependencies": {
+    "commander": "^14.0.3"
+  }
+}
