@@ -1,0 +1,23 @@
+{
+  "name": "smart-grep",
+  "version": "1.0.0",
+  "description": "A powerful command-line text search tool with enhanced capabilities",
+  "main": "index.js",
+  "bin": {
+    "smart-grep": "./index.js"
+  },
+  "scripts": {
+    "test": "node index.js --help"
+  },
+  "keywords": [
+    "grep",
+    "search",
+    "cli",
+    "text-search"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "commander": "^12.0.0"
+  }
+}
