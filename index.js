@@ -2,7 +2,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const readline = require('readline');
 const { program } = require('commander');
+const { pipeline } = require('stream/promises');
 
 program
   .requiredOption('--pattern <string>', '要搜索的关键词（必填）')
@@ -27,17 +29,41 @@ const YELLOW = '\x1b[33m';
 const CYAN = '\x1b[36m';
 const GRAY = '\x1b[90m';
 
+const CONCURRENCY_LIMIT = 50;
+
 function shouldSearchFile(filePath) {
   if (!extensions) return true;
   const ext = path.extname(filePath).toLowerCase();
   return extensions.includes(ext);
 }
 
-function isBinaryFile(content) {
-  for (let i = 0; i < Math.min(content.length, 8000); i++) {
-    if (content[i] === 0) return true;
-  }
-  return false;
+async function isBinaryFile(filePath) {
+  return new Promise((resolve, reject) => {
+    const stream = fs.createReadStream(filePath, { start: 0, end: 1023 });
+    let buffer = Buffer.alloc(0);
+
+    stream.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+    });
+
+    stream.on('end', () => {
+      for (let i = 0; i < buffer.length; i++) {
+        if (buffer[i] === 0) {
+          resolve(true);
+          return;
+        }
+      }
+      resolve(false);
+    });
+
+    stream.on('error', (err) => {
+      reject(err);
+    });
+  });
+}
+
+function escapeRegex(string) {
+  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function highlightMatch(line, pattern, ignoreCase) {
@@ -46,146 +72,146 @@ function highlightMatch(line, pattern, ignoreCase) {
   return line.replace(regex, `${RED}$1${RESET}`);
 }
 
-function escapeRegex(string) {
-  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function searchFile(filePath) {
-  return new Promise((resolve) => {
-    fs.readFile(filePath, 'utf8', (err, content) => {
-      if (err) {
-        resolve([]);
-        return;
-      }
-
-      if (isBinaryFile(content)) {
-        resolve([]);
-        return;
-      }
-
-      const lines = content.split('\n');
-      const matches = [];
-      const flags = ignoreCase ? 'i' : '';
-      const regex = new RegExp(escapeRegex(searchPattern), flags);
-
-      lines.forEach((line, index) => {
-        if (regex.test(line)) {
-          matches.push({
-            lineNumber: index + 1,
-            line: line,
-            isMatch: true
-          });
-        }
-      });
-
-      if (matches.length === 0) {
-        resolve([]);
-        return;
-      }
-
-      const resultWithContext = [];
-      const addedLines = new Set();
-
-      matches.forEach(match => {
-        const startLine = Math.max(0, match.lineNumber - contextLines - 1);
-        const endLine = Math.min(lines.length - 1, match.lineNumber + contextLines - 1);
-
-        for (let i = startLine; i <= endLine; i++) {
-          if (!addedLines.has(i)) {
-            addedLines.add(i);
-            resultWithContext.push({
-              lineNumber: i + 1,
-              line: lines[i],
-              isMatch: i === match.lineNumber - 1
-            });
-          }
-        }
-      });
-
-      resultWithContext.sort((a, b) => a.lineNumber - b.lineNumber);
-      resolve(resultWithContext);
-    });
-  });
-}
-
-function walkDirectory(dir) {
-  return new Promise((resolve) => {
-    const results = [];
+async function* walkDirectory(dir) {
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
     
-    fs.readdir(dir, { withFileTypes: true }, async (err, entries) => {
-      if (err) {
-        resolve(results);
-        return;
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules' && entry.name !== '.git' && !entry.name.startsWith('.')) {
+        yield* walkDirectory(fullPath);
       }
-
-      const promises = [];
-
-      for (const entry of entries) {
-        const fullPath = path.join(dir, entry.name);
-
-        if (entry.isDirectory()) {
-          if (entry.name !== 'node_modules' && entry.name !== '.git' && !entry.name.startsWith('.')) {
-            promises.push(walkDirectory(fullPath).then(subResults => {
-              results.push(...subResults);
-            }));
-          }
-        } else if (entry.isFile()) {
-          if (shouldSearchFile(fullPath)) {
-            promises.push(
-              searchFile(fullPath).then(matches => {
-                if (matches.length > 0) {
-                  results.push({
-                    filePath: fullPath,
-                    matches: matches
-                  });
-                }
-              })
-            );
-          }
-        }
+    } else if (entry.isFile()) {
+      if (shouldSearchFile(fullPath)) {
+        yield fullPath;
       }
-
-      await Promise.all(promises);
-      resolve(results);
-    });
-  });
+    }
+  }
 }
 
-function formatOutput(results) {
-  if (results.length === 0) {
-    console.log(`${YELLOW}未找到匹配结果${RESET}`);
-    return;
+async function searchFileStream(filePath, onResult) {
+  const flags = ignoreCase ? 'i' : '';
+  const regex = new RegExp(escapeRegex(searchPattern), flags);
+  
+  const isBinary = await isBinaryFile(filePath);
+  if (isBinary) {
+    return false;
   }
 
-  results.forEach((fileResult, fileIndex) => {
-    if (fileIndex > 0) {
-      console.log();
-    }
-
-    console.log(`${CYAN}${fileResult.filePath}${RESET}`);
-
-    let lastLineNumber = -2;
-
-    fileResult.matches.forEach(match => {
-      if (contextLines > 0 && match.lineNumber > lastLineNumber + 1 && lastLineNumber !== -2) {
-        console.log(`${GRAY}--${RESET}`);
-      }
-
-      const lineNumberStr = String(match.lineNumber).padStart(6, ' ');
-      
-      if (match.isMatch) {
-        const highlightedLine = highlightMatch(match.line, searchPattern, ignoreCase);
-        console.log(`${GREEN}${lineNumberStr}${RESET} ${highlightedLine}`);
-      } else {
-        console.log(`${GRAY}${lineNumberStr}${RESET} ${GRAY}${match.line}${RESET}`);
-      }
-
-      lastLineNumber = match.lineNumber;
-    });
+  const fileStream = fs.createReadStream(filePath, { encoding: 'utf8' });
+  const rl = readline.createInterface({
+    input: fileStream,
+    crlfDelay: Infinity
   });
 
-  console.log();
-  console.log(`${GREEN}共找到 ${results.length} 个文件包含匹配${RESET}`);
+  const lineBuffer = [];
+  let lineNumber = 0;
+  let hasMatch = false;
+  let lastPrintedLine = 0;
+  let pendingContextAfter = 0;
+
+  for await (const line of rl) {
+    lineNumber++;
+    const isMatch = regex.test(line);
+    
+    lineBuffer.push({
+      lineNumber,
+      line,
+      isMatch
+    });
+
+    if (isMatch) {
+      hasMatch = true;
+      const matchLineIndex = lineBuffer.length - 1;
+      
+      const contextStartIndex = Math.max(0, matchLineIndex - contextLines);
+      
+      for (let i = contextStartIndex; i < matchLineIndex; i++) {
+        const ctxLine = lineBuffer[i];
+        if (ctxLine.lineNumber > lastPrintedLine) {
+          if (contextLines > 0 && lastPrintedLine > 0 && ctxLine.lineNumber > lastPrintedLine + 1) {
+            onResult({ type: 'separator' });
+          }
+          onResult({
+            type: 'context',
+            lineNumber: ctxLine.lineNumber,
+            line: ctxLine.line
+          });
+          lastPrintedLine = ctxLine.lineNumber;
+        }
+      }
+      
+      if (lineNumber > lastPrintedLine) {
+        if (contextLines > 0 && lastPrintedLine > 0 && lineNumber > lastPrintedLine + 1) {
+          onResult({ type: 'separator' });
+        }
+        onResult({
+          type: 'match',
+          lineNumber,
+          line
+        });
+        lastPrintedLine = lineNumber;
+      }
+      
+      pendingContextAfter = contextLines;
+    } else if (pendingContextAfter > 0) {
+      if (lineNumber > lastPrintedLine) {
+        onResult({
+          type: 'context',
+          lineNumber,
+          line
+        });
+        lastPrintedLine = lineNumber;
+      }
+      pendingContextAfter--;
+    }
+
+    const maxBufferSize = contextLines * 2 + 1;
+    if (lineBuffer.length > maxBufferSize) {
+      lineBuffer.shift();
+    }
+  }
+
+  return hasMatch;
+}
+
+class ConcurrencyLimiter {
+  constructor(limit) {
+    this.limit = limit;
+    this.running = 0;
+    this.queue = [];
+  }
+
+  async acquire() {
+    if (this.running < this.limit) {
+      this.running++;
+      return;
+    }
+    return new Promise(resolve => this.queue.push(resolve));
+  }
+
+  release() {
+    if (this.queue.length > 0) {
+      const next = this.queue.shift();
+      next();
+    } else {
+      this.running--;
+    }
+  }
+
+  async run(fn) {
+    await this.acquire();
+    try {
+      return await fn();
+    } finally {
+      this.release();
+    }
+  }
+}
+
+function formatLineNumber(num) {
+  return String(num).padStart(6, ' ');
 }
 
 async function main() {
@@ -196,23 +222,88 @@ async function main() {
     }
 
     const stat = fs.statSync(searchPath);
-    let results = [];
+    let matchFileCount = 0;
+    const limiter = new ConcurrencyLimiter(CONCURRENCY_LIMIT);
 
     if (stat.isFile()) {
       if (shouldSearchFile(searchPath)) {
-        const matches = await searchFile(searchPath);
-        if (matches.length > 0) {
-          results.push({
-            filePath: searchPath,
-            matches: matches
-          });
+        let firstOutput = true;
+        let hasOutput = false;
+        
+        const onResult = (result) => {
+          if (firstOutput) {
+            console.log(`${CYAN}${searchPath}${RESET}`);
+            firstOutput = false;
+            hasOutput = true;
+          }
+          
+          if (result.type === 'separator') {
+            console.log(`${GRAY}--${RESET}`);
+          } else if (result.type === 'match') {
+            const highlightedLine = highlightMatch(result.line, searchPattern, ignoreCase);
+            console.log(`${GREEN}${formatLineNumber(result.lineNumber)}${RESET} ${highlightedLine}`);
+          } else if (result.type === 'context') {
+            console.log(`${GRAY}${formatLineNumber(result.lineNumber)}${RESET} ${GRAY}${result.line}${RESET}`);
+          }
+        };
+
+        const hasMatch = await searchFileStream(searchPath, onResult);
+        if (hasOutput) {
+          matchFileCount++;
+          console.log();
         }
       }
     } else if (stat.isDirectory()) {
-      results = await walkDirectory(searchPath);
+      const fileQueue = [];
+      
+      for await (const filePath of walkDirectory(searchPath)) {
+        fileQueue.push(filePath);
+      }
+
+      const searchPromises = fileQueue.map(filePath => 
+        limiter.run(async () => {
+          let firstOutput = true;
+          let hasOutput = false;
+          
+          const onResult = (result) => {
+            if (firstOutput) {
+              if (matchFileCount > 0) {
+                console.log();
+              }
+              console.log(`${CYAN}${filePath}${RESET}`);
+              firstOutput = false;
+              hasOutput = true;
+            }
+            
+            if (result.type === 'separator') {
+              console.log(`${GRAY}--${RESET}`);
+            } else if (result.type === 'match') {
+              const highlightedLine = highlightMatch(result.line, searchPattern, ignoreCase);
+              console.log(`${GREEN}${formatLineNumber(result.lineNumber)}${RESET} ${highlightedLine}`);
+            } else if (result.type === 'context') {
+              console.log(`${GRAY}${formatLineNumber(result.lineNumber)}${RESET} ${GRAY}${result.line}${RESET}`);
+            }
+          };
+
+          try {
+            const hasMatch = await searchFileStream(filePath, onResult);
+            if (hasOutput) {
+              matchFileCount++;
+              console.log();
+            }
+          } catch (err) {
+          }
+        })
+      );
+
+      await Promise.all(searchPromises);
     }
 
-    formatOutput(results);
+    if (matchFileCount === 0) {
+      console.log(`${YELLOW}未找到匹配结果${RESET}`);
+    } else {
+      console.log(`${GREEN}共找到 ${matchFileCount} 个文件包含匹配${RESET}`);
+    }
   } catch (error) {
     console.error(`${RED}错误: ${error.message}${RESET}`);
     process.exit(1);
